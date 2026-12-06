@@ -6,6 +6,9 @@ s3 = boto3.client('s3', region_name='us-east-1', endpoint_url='http://127.0.0.1:
 s3.create_bucket(Bucket='public-bucket')
 s3.put_bucket_acl(Bucket='public-bucket', ACL='public-read')
 ec2 = boto3.client('ec2', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
+iam = boto3.client('iam', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
+cloudtrail = boto3.client('cloudtrail', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
+rds = boto3.client('rds', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
 vpcs = ec2.describe_vpcs()['Vpcs']
 vpc_id = vpcs[0]['VpcId']
 existing = [s for s in ec2.describe_security_groups()['SecurityGroups'] if s['GroupName'] == 'bad-sg']
@@ -40,4 +43,29 @@ table.add_row("S3 Public Buckets", "FAIL - " + str(public) if public else "PASS"
 table.add_row("S3 Unencrypted", "FAIL - " + str(unencrypted) if unencrypted else "PASS")
 table.add_row("SSH Open (22)", "FAIL - " + str(open_ssh) if open_ssh else "PASS")
 table.add_row("HTTP Open (80)", "FAIL - " + str(open_http) if open_http else "PASS")
+# --- LEVEL 2 CHECKS ---
+# 1. Root MFA
+summary = iam.get_account_summary()["SummaryMap"]
+mfa_enabled = summary.get("AccountMFAEnabled", 0)
+table.add_row("Root MFA Enabled", "PASS" if mfa_enabled == 1 else "FAIL - Root has no MFA")
+
+# 2. Password Policy
+try:
+    policy = iam.get_account_password_policy()["PasswordPolicy"]
+    weak = policy.get("MinimumPasswordLength", 0) < 14
+    table.add_row("IAM Password Policy", "FAIL - Min length < 14" if weak else "PASS")
+except:
+    table.add_row("IAM Password Policy", "FAIL - No password policy set")
+
+# 3. CloudTrail
+trails = cloudtrail.describe_trails()["trailList"]
+if not trails:
+    table.add_row("CloudTrail Enabled", "FAIL - No trails found")
+else:
+    table.add_row("CloudTrail Enabled", "PASS - " + str(len(trails)) + " trail(s)")
+
+# 4. RDS Public
+dbs = rds.describe_db_instances()["DBInstances"]
+public_dbs = [d["DBInstanceIdentifier"] for d in dbs if d.get("PubliclyAccessible")]
+table.add_row("RDS Public", "FAIL - " + str(public_dbs) if public_dbs else "PASS")
 console.print(table)
