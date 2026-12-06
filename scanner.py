@@ -68,4 +68,51 @@ else:
 dbs = rds.describe_db_instances()["DBInstances"]
 public_dbs = [d["DBInstanceIdentifier"] for d in dbs if d.get("PubliclyAccessible")]
 table.add_row("RDS Public", "FAIL - " + str(public_dbs) if public_dbs else "PASS")
+# ===== LEVEL 3 =====
+
+# 5. Security Group - All ports open (0-65535)?
+try:
+    sgs = ec2.describe_security_groups()["SecurityGroups"]
+    all_open = []
+    for sg in sgs:
+        for rule in sg["IpPermissions"]:
+            if rule.get("FromPort") == 0 and rule.get("ToPort") == 65535:
+                for ip in rule.get("IpRanges", []):
+                    if ip.get("CidrIp") == "0.0.0.0/0":
+                        all_open.append(sg["GroupName"])
+    if all_open:
+        table.add_row("SG All Ports Open", "FAIL - " + str(all_open))
+    else:
+        table.add_row("SG All Ports Open", "PASS - No SG has all ports open")
+except Exception as e:
+    table.add_row("SG All Ports Open", "ERROR - " + str(e))
+
+# 6. S3 - Versioning enabled?
+try:
+    buckets = s3.list_buckets()["Buckets"]
+    no_versioning = []
+    for b in buckets:
+        name = b["Name"]
+        ver = s3.get_bucket_versioning(Bucket=name)
+        if ver.get("Status") != "Enabled":
+            no_versioning.append(name)
+    if no_versioning:
+        table.add_row("S3 Versioning", "FAIL - " + str(no_versioning))
+    else:
+        table.add_row("S3 Versioning", "PASS - All buckets have versioning")
+except Exception as e:
+    table.add_row("S3 Versioning", "ERROR - " + str(e))
+
+# 7. EC2 - Unencrypted EBS volumes?
+try:
+    vols = ec2.describe_volumes()["Volumes"]
+    unencrypted = [v["VolumeId"] for v in vols if not v["Encrypted"]]
+    if unencrypted:
+        table.add_row("EBS Encryption", "FAIL - " + str(unencrypted))
+    else:
+        table.add_row("EBS Encryption", "PASS - All volumes encrypted")
+except Exception as e:
+    table.add_row("EBS Encryption", "ERROR - " + str(e))
+except Exception as e:
+    table.add_row("EBS Encryption", "ERROR - " + str(e))
 console.print(table)
