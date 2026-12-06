@@ -1,0 +1,43 @@
+from rich.console import Console
+from rich.table import Table
+console = Console()
+import boto3
+s3 = boto3.client('s3', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
+s3.create_bucket(Bucket='public-bucket')
+s3.put_bucket_acl(Bucket='public-bucket', ACL='public-read')
+ec2 = boto3.client('ec2', region_name='us-east-1', endpoint_url='http://127.0.0.1:5000', aws_access_key_id='test', aws_secret_access_key='test')
+vpcs = ec2.describe_vpcs()['Vpcs']
+vpc_id = vpcs[0]['VpcId']
+existing = [s for s in ec2.describe_security_groups()['SecurityGroups'] if s['GroupName'] == 'bad-sg']
+if existing: ec2.delete_security_group(GroupId=existing[0]['GroupId'])
+sg = ec2.create_security_group(GroupName='bad-sg', Description='bad', VpcId=vpc_id)
+sg_id = sg['GroupId']
+ec2.authorize_security_group_ingress(GroupId=sg_id, IpPermissions=[{'IpProtocol': 'tcp', 'FromPort': 22, 'ToPort': 22, 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]}])
+ec2.authorize_security_group_ingress(GroupId=sg_id, IpPermissions=[{'IpProtocol': 'tcp', 'FromPort': 80, 'ToPort': 80, 'IpRanges': [{'CidrIp': '0.0.0.0/0'}]}])
+sgs = ec2.describe_security_groups()['SecurityGroups']
+open_ssh = [s['GroupName'] for s in sgs if any(p.get('FromPort') == 22 and r.get('CidrIp') == '0.0.0.0/0' for p in s['IpPermissions'] for r in p.get('IpRanges', []))]
+print("OPEN SSH (port 22 to world):", open_ssh)
+open_http = [s['GroupName'] for s in sgs if any(p.get('FromPort') == 80 and r.get('CidrIp') == '0.0.0.0/0' for p in s['IpPermissions'] for r in p.get('IpRanges', []))]
+print("OPEN HTTP (port 80 to world):", open_http)
+print("=== AWS SECURITY SCAN ===")
+buckets = s3.list_buckets()['Buckets']
+print("Found buckets:", [b['Name'] for b in buckets])
+public = [b['Name'] for b in buckets if any('AllUsers' in g.get('Grantee', {}).get('URI','') for g in s3.get_bucket_acl(Bucket=b['Name'])['Grants'])]
+print("PUBLIC buckets:", public)
+unencrypted = []
+for b in buckets:
+    try:
+        s3.get_bucket_encryption(Bucket=b['Name'])
+    except:
+        unencrypted.append(b['Name'])
+print("UNENCRYPTED buckets:", unencrypted)
+print("Scan complete!")
+table = Table(title="AWS SECURITY SCAN")
+table.add_column("Check")
+table.add_column("Result")
+
+table.add_row("S3 Public Buckets", "FAIL - " + str(public) if public else "PASS")
+table.add_row("S3 Unencrypted", "FAIL - " + str(unencrypted) if unencrypted else "PASS")
+table.add_row("SSH Open (22)", "FAIL - " + str(open_ssh) if open_ssh else "PASS")
+table.add_row("HTTP Open (80)", "FAIL - " + str(open_http) if open_http else "PASS")
+console.print(table)
